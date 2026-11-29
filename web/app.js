@@ -1381,7 +1381,7 @@ async function setSlashCommands(enabled) {
     state.ui.slashCommands = enabled;
     syncSlashCommandToggle();
     renderCategories();
-    showToast(enabled ? "Codex 已支持 / 触发 Skills" : "Codex 斜杠技能已关闭");
+    showToast(enabled ? "已开启：完全退出并重启 Codex 后生效" : "Codex 斜杠技能已关闭");
   } catch (error) {
     showToast(error.message, "error");
   }

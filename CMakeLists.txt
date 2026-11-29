@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(SkillBox VERSION 1.2.2 LANGUAGES CXX RC)
+project(SkillBox VERSION 1.2.3 LANGUAGES CXX RC)
 
 include(FetchContent)
 include(CTest)
@@ -102,10 +102,12 @@ add_executable(SkillBox WIN32
     src/main.cpp
     assets/app.rc
     assets/web.rc
+    assets/slash.rc
 )
 
 add_custom_command(TARGET SkillBox PRE_BUILD
     COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_SOURCE_DIR}/assets/web.rc"
+    COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_SOURCE_DIR}/assets/slash.rc"
 )
 
 if(MSVC)

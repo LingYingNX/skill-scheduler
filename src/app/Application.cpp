@@ -61,6 +61,141 @@ void SetCodexSlashDisabled(bool disabled) {
     }
 }
 
+std::filesystem::path LocalAppDataDirectory() {
+    wchar_t value[32768]{};
+    const DWORD size = GetEnvironmentVariableW(
+        L"LOCALAPPDATA", value, static_cast<DWORD>(std::size(value)));
+    if (size == 0 || size >= std::size(value)) {
+        return {};
+    }
+    return std::filesystem::path(value);
+}
+
+bool ExtractSlashResource(int id, const std::filesystem::path& target) {
+    const HMODULE instance = GetModuleHandleW(nullptr);
+    const HRSRC resource =
+        FindResourceW(instance, MAKEINTRESOURCEW(id), RT_RCDATA);
+    if (!resource) {
+        return false;
+    }
+    const HGLOBAL handle = LoadResource(instance, resource);
+    const DWORD size = SizeofResource(instance, resource);
+    if (!handle || size == 0) {
+        return false;
+    }
+    const void* data = LockResource(handle);
+    if (!data) {
+        return false;
+    }
+    std::ofstream stream(target, std::ios::binary | std::ios::trunc);
+    if (!stream) {
+        return false;
+    }
+    stream.write(
+        static_cast<const char*>(data),
+        static_cast<std::streamsize>(size));
+    return stream.good();
+}
+
+void StartCodexSlashHost(const std::filesystem::path& directory) {
+    std::wstring command =
+        L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" +
+        (directory / L"slash-host.ps1").wstring() + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (CreateProcessW(
+            nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+            nullptr, directory.c_str(), &startup, &process)) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+}
+
+void EnsureCodexSlashHost() {
+    const std::filesystem::path base = LocalAppDataDirectory();
+    if (base.empty()) {
+        return;
+    }
+    const std::filesystem::path directory =
+        base / L"SkillBox" / L"codex-slash";
+    std::error_code error;
+    std::filesystem::create_directories(directory, error);
+    if (error) {
+        return;
+    }
+    if (!ExtractSlashResource(201, directory / L"slash-host.ps1")) {
+        return;
+    }
+    if (!ExtractSlashResource(202, directory / L"slash-skills.js")) {
+        return;
+    }
+    StartCodexSlashHost(directory);
+}
+
+std::wstring ReadUserEnvironmentString(const wchar_t* name) {
+    DWORD size = 0;
+    if (RegGetValueW(
+            HKEY_CURRENT_USER, L"Environment", name, RRF_RT_REG_SZ, nullptr,
+            nullptr, &size) != ERROR_SUCCESS ||
+        size == 0) {
+        return {};
+    }
+    std::wstring value(size / sizeof(wchar_t), L'\0');
+    if (RegGetValueW(
+            HKEY_CURRENT_USER, L"Environment", name, RRF_RT_REG_SZ, nullptr,
+            value.data(), &size) != ERROR_SUCCESS) {
+        return {};
+    }
+    const auto end = value.find(L'\0');
+    if (end != std::wstring::npos) {
+        value.resize(end);
+    }
+    return value;
+}
+
+void WriteUserEnvironmentString(const wchar_t* name, const std::wstring& value) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(
+            HKEY_CURRENT_USER, L"Environment", 0, nullptr, 0, KEY_SET_VALUE,
+            nullptr, &key, nullptr) != ERROR_SUCCESS) {
+        return;
+    }
+    RegSetValueExW(
+        key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+        static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+}
+
+void EnableCodexDebugEnvironment() {
+    WriteUserEnvironmentString(L"BUILD_FLAVOR", L"dev");
+    nlohmann::json switches = nlohmann::json::object();
+    const std::wstring current =
+        ReadUserEnvironmentString(L"CODEX_ELECTRON_CHROMIUM_SWITCHES");
+    if (!current.empty()) {
+        try {
+            const nlohmann::json parsed =
+                nlohmann::json::parse(WideToUtf8(current));
+            if (parsed.is_object()) {
+                switches = parsed;
+            }
+        } catch (...) {
+            switches = nlohmann::json::object();
+        }
+    }
+    switches["remote-allow-origins"] = "http://127.0.0.1";
+    switches["remote-debugging-port"] = "9229";
+    switches["remote-debugging-address"] = "127.0.0.1";
+    WriteUserEnvironmentString(
+        L"CODEX_ELECTRON_CHROMIUM_SWITCHES",
+        Utf8ToWide(switches.dump()));
+    DWORD_PTR result = 0;
+    SendMessageTimeoutW(
+        HWND_BROADCAST, WM_SETTINGCHANGE, 0,
+        reinterpret_cast<LPARAM>(L"Environment"), SMTO_ABORTIFHUNG, 1000,
+        &result);
+}
+
 std::string TimestampForFile() {
     const auto now = std::chrono::system_clock::now();
     const std::time_t time = std::chrono::system_clock::to_time_t(now);
@@ -177,6 +312,10 @@ int Application::Run(void* instance) {
         loadResult_.warning = "配置迁移保存失败，本次修改可能无法保留";
     }
     SetCodexSlashDisabled(!config_.ui.slashCommands);
+    if (config_.ui.slashCommands) {
+        EnableCodexDebugEnvironment();
+        EnsureCodexSlashHost();
+    }
 
     window_ = std::make_unique<MainWindow>(
         [this](const std::string& request) { return HandleRequest(request); });
@@ -286,7 +425,7 @@ CommandResult Application::HandleCommand(
     const std::string& command,
     const nlohmann::json& payload) {
     if (command == "app.ping") {
-    return CommandResult::Success({{"version", "1.2.2"}});
+    return CommandResult::Success({{"version", "1.2.3"}});
     }
     if (command == "catalog.getState") {
         return CommandResult::Success(BuildState());
@@ -498,6 +637,10 @@ CommandResult Application::HandleCommand(
             }
         }
         SetCodexSlashDisabled(!enabled);
+        if (enabled) {
+            EnableCodexDebugEnvironment();
+            EnsureCodexSlashHost();
+        }
         return CommandResult::Success({{"slashCommands", enabled}});
     }
     if (command == "settings.addPath") {
