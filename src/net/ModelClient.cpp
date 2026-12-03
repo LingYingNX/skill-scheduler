@@ -181,13 +181,18 @@ CompletionResult ModelClient::Complete(
                         continue;
                     }
                     for (const auto& part : item["content"]) {
-                        if (part.contains("type") &&
-                            part["type"] == "output_text" &&
-                            part.contains("text") && part["text"].is_string()) {
+                        if (part.contains("text") && part["text"].is_string()) {
                             result.text += part["text"].get<std::string>();
                         }
                     }
                 }
+            }
+            if (json.contains("status") && json["status"] == "incomplete") {
+                result.text.clear();
+                result.ok = false;
+                result.error =
+                    "模型输出被截断：推理占满了输出额度，请增大输出上限或换模型";
+                return result;
             }
         } else if (
             json.contains("choices") && json["choices"].is_array() &&

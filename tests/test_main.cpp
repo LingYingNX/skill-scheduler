@@ -667,6 +667,11 @@ void TestHttpAndProviders() {
                     200,
                     R"({"output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]})"};
             }
+            if (target == "/incomplete/responses" && method == "POST") {
+                return {
+                    200,
+                    R"({"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}]})"};
+            }
             return {404, R"({"error":{"message":"not found"}})"};
         });
     Check(server.started(), "mock HTTP server starts");
@@ -792,6 +797,15 @@ void TestHttpAndProviders() {
         responsesBody.find("\"instructions\":\"system\"") != std::string::npos &&
             responsesBody.find("\"max_output_tokens\":32") != std::string::npos,
         "OpenAI Responses completion sends instructions and limit");
+
+    skillbox::ProviderConfig incomplete{
+        "openai-responses", server.baseUrl() + "/incomplete", "responses-key", "model-a"};
+    const skillbox::CompletionResult incompleteResult =
+        skillbox::ModelClient{}.Complete(incomplete, "system", "user", 400);
+    Check(
+        !incompleteResult.ok &&
+            incompleteResult.error.find("截断") != std::string::npos,
+        "incomplete Responses output is reported as truncated");
 }
 
 void TestEnglishTranslationValidation() {

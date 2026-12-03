@@ -65,7 +65,8 @@ CompletionResult TranslateDescription(
         config,
         TranslationSystemPrompt(),
         TranslationUserPrompt(description),
-        400);
+        /* 部分模型的推理 token 也计入 max_output_tokens，400 会被推理吃光 */
+        2000);
     if (!result.ok) {
         return result;
     }
@@ -86,7 +87,7 @@ CompletionResult TranslateDescriptionToEnglish(
         config,
         EnglishTranslationSystemPrompt(),
         TranslationUserPrompt(description),
-        400);
+        2000);
     if (!result.ok) {
         return result;
     }
