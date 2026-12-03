@@ -425,7 +425,7 @@ CommandResult Application::HandleCommand(
     const std::string& command,
     const nlohmann::json& payload) {
     if (command == "app.ping") {
-    return CommandResult::Success({{"version", "1.2.5"}});
+    return CommandResult::Success({{"version", "1.2.6"}});
     }
     if (command == "catalog.getState") {
         return CommandResult::Success(BuildState());

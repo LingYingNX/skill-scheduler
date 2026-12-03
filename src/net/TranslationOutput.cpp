@@ -467,11 +467,15 @@ bool IsUsableTranslation(
     if (!IsUsableTranslation(text)) {
         return false;
     }
+    /* 推理模型被截断时往往只翻译出标题几个字，按源文长度兜底拦掉 */
+    const size_t sourceWords = CountSourceWords(sourceDescription);
+    const size_t cjk = CountCjk(NormalizeTranslation(text));
+    if (cjk < std::max<size_t>(4, sourceWords / 3)) {
+        return false;
+    }
     if (!ContainsTranslationNoise(text)) {
         return true;
     }
-    const size_t cjk = CountCjk(NormalizeTranslation(text));
-    const size_t sourceWords = CountSourceWords(sourceDescription);
     const size_t required = std::max<size_t>(4, (sourceWords + 1) / 2);
     return cjk >= required;
 }

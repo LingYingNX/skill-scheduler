@@ -859,6 +859,13 @@ void TestTranslationBatch() {
     Check(
         !skillbox::IsUsableTranslation(partial, longSource),
         "partial Chinese term from noisy output is rejected");
+    Check(
+        !skillbox::IsUsableTranslation(
+            "进入 OpenSpec explore",
+            "Enter OpenSpec explore mode - a thinking partner for exploring "
+            "ideas, investigating problems, and clarifying requirements in a "
+            "project that uses OpenSpec."),
+        "truncated title-only translation is rejected");
 
     const skillbox::TranslationEntry valid =
         skillbox::MakeTranslationEntry("English description", "中文描述");
@@ -881,7 +888,7 @@ void TestTranslationBatch() {
             if (description.starts_with("Second")) {
                 return skillbox::CompletionResult{false, {}, "provider failed"};
             }
-            return skillbox::CompletionResult{true, "译文", {}};
+            return skillbox::CompletionResult{true, "第一条英文描述", {}};
         },
         false,
         [&](const std::string&, const skillbox::TranslationEntry&) {
