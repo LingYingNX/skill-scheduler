@@ -424,6 +424,71 @@ void TestCatalogLinkedSkill() {
           "linked Skill metadata is loaded");
 }
 
+void TestCatalogRemapAcrossSymlinkedRoot() {
+    const std::filesystem::path base = TempDirectory();
+    const std::filesystem::path real = base / "real";
+    const std::filesystem::path linkRoot = base / "linked-root";
+    WriteText(real / "demo" / "SKILL.md", "---\nname: demo\ndescription: Demo\n---\n");
+    std::error_code error;
+    std::filesystem::create_directory_symlink(real, linkRoot, error);
+    Check(!error, "root symlink fixture is created");
+    if (error) {
+        return;
+    }
+
+    skillbox::AppConfig config = skillbox::DefaultConfig();
+    /* 旧配置保存的是当时的字面路径；该目录后来才换成软链接 */
+    const std::string legacyPath = skillbox::WideToUtf8((linkRoot / "demo" / "SKILL.md").wstring());
+    const std::string realPath = skillbox::NormalizePath(real / "demo" / "SKILL.md");
+    Check(skillbox::PathKey(legacyPath) != skillbox::PathKey(realPath),
+          "link path and target path differ as strings");
+    config.categories[legacyPath] = "engineering";
+    config.notes[legacyPath] = {"kept"};
+    config.translations[legacyPath] = {"hash", "译文", "2026-01-01T00:00:00Z"};
+    config.skillOrder.push_back(legacyPath);
+
+    const skillbox::CatalogSnapshot snapshot = skillbox::ScanSkills(
+        {skillbox::NormalizePath(linkRoot)}, {}, config.categoryDefinitions);
+    Check(snapshot.skills.size() == 1, "symlinked root is scanned");
+    skillbox::ReconcileCatalogConfig(config, snapshot);
+
+    Check(snapshot.skills.size() == 1 &&
+              skillbox::PathKey(snapshot.skills[0].path) == skillbox::PathKey(realPath),
+          "scan reports the real target path");
+    Check(config.categories.size() == 1 && !config.categories.contains(legacyPath),
+          "legacy symlink key is migrated");
+    Check(config.categories.contains(snapshot.skills.empty() ? "" : snapshot.skills[0].path),
+          "category lands on the scanned path");
+    Check(!config.categories.empty() && config.categories.begin()->second == "engineering",
+          "category value is preserved after remap");
+    Check(config.notes.size() == 1 &&
+              config.notes.begin()->second.text == "kept",
+          "note survives a symlinked root");
+    Check(config.translations.size() == 1 &&
+              config.translations.begin()->second.text == "译文",
+          "translation survives a symlinked root");
+    Check(config.skillOrder.size() == 1 &&
+              !skillbox::SamePath(config.skillOrder[0], legacyPath),
+          "skill order points at the scanned path");
+}
+
+void TestReconcileKeepsExistingUnmatchedPath() {
+    const std::filesystem::path base = TempDirectory();
+    WriteText(base / "orphan" / "SKILL.md", "---\nname: orphan\ndescription: Orphan\n---\n");
+    skillbox::AppConfig config = skillbox::DefaultConfig();
+    const std::string outside =
+        skillbox::NormalizePath(base / "orphan" / "SKILL.md");
+    config.categories[outside] = "docs";
+
+    const std::filesystem::path emptyRoot = base / "empty-root";
+    std::filesystem::create_directories(emptyRoot);
+    const skillbox::CatalogSnapshot snapshot = skillbox::ScanSkills(
+        {skillbox::NormalizePath(emptyRoot)}, {}, config.categoryDefinitions);
+    skillbox::ReconcileCatalogConfig(config, snapshot);
+    Check(config.categories.size() == 1,
+          "existing file outside the scanned roots keeps its category");
+}
+
 void TestCategoryEditing() {
     skillbox::AppConfig config = skillbox::DefaultConfig();
     Check(skillbox::RenameCategory(config, "favorite", "高频"), "category rename succeeds");
@@ -901,6 +966,8 @@ int main() {
     TestSkillParser();
     TestCatalogScanning();
     TestCatalogLinkedSkill();
+    TestCatalogRemapAcrossSymlinkedRoot();
+    TestReconcileKeepsExistingUnmatchedPath();
     TestCategoryEditing();
     TestSha256();
     TestChangeMonitor();

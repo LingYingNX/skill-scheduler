@@ -425,7 +425,7 @@ CommandResult Application::HandleCommand(
     const std::string& command,
     const nlohmann::json& payload) {
     if (command == "app.ping") {
-    return CommandResult::Success({{"version", "1.2.3"}});
+    return CommandResult::Success({{"version", "1.2.4"}});
     }
     if (command == "catalog.getState") {
         return CommandResult::Success(BuildState());
@@ -1036,23 +1036,25 @@ void Application::RefreshCatalog(bool notify) {
         skillOrder = config_.skillOrder;
     }
 
+    /* 配置里可能存着软链接路径，扫描出来的是真实路径；先规范化再匹配分类 */
+    std::unordered_map<std::string, std::string> scanCategories;
+    scanCategories.reserve(categories.size());
+    for (const auto& [path, category] : categories) {
+        const std::string normalized = NormalizePathUtf8(path);
+        if (!normalized.empty()) {
+            scanCategories[normalized] = category;
+        }
+    }
+
     CatalogSnapshot refreshed =
-        ScanSkills(paths, categories, definitions, skillOrder);
+        ScanSkills(paths, scanCategories, definitions, skillOrder);
     bool changed = false;
     {
         std::scoped_lock lock(stateMutex_);
         changed = refreshed.signature != snapshot_.signature;
         snapshot_ = std::move(refreshed);
         AppConfig next = config_;
-        const size_t beforeCategories = next.categories.size();
-        const size_t beforeTranslations = next.translations.size();
-        const size_t beforeNotes = next.notes.size();
-        const size_t beforeSkillOrder = next.skillOrder.size();
-        ReconcileCatalogConfig(next, snapshot_);
-        if (beforeCategories != next.categories.size() ||
-            beforeTranslations != next.translations.size() ||
-            beforeNotes != next.notes.size() ||
-            beforeSkillOrder != next.skillOrder.size()) {
+        if (ReconcileCatalogConfig(next, snapshot_)) {
             if (configService_->Save(next)) {
                 config_ = std::move(next);
                 changed = true;

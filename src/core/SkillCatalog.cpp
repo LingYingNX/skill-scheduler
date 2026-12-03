@@ -355,13 +355,55 @@ bool ReorderCategories(
     return true;
 }
 
-void ReconcileCatalogConfig(AppConfig& config, const CatalogSnapshot& snapshot) {
+bool ReconcileCatalogConfig(AppConfig& config, const CatalogSnapshot& snapshot) {
     if (!snapshot.complete) {
-        return;
+        return false;
     }
+    bool changed = false;
     std::set<std::string> discovered;
     for (const SkillEntry& skill : snapshot.skills) {
         discovered.insert(PathKey(skill.path));
+    }
+
+    /* 旧配置可能写的是软链接路径；规范化后和扫描出的真实路径就能对上 */
+    auto remappedPath = [&](const std::string& path) -> std::string {
+        const std::string canonical = NormalizePathUtf8(path);
+        if (canonical.empty() || PathKey(canonical) == PathKey(path)) {
+            return {};
+        }
+        const auto found = std::find_if(
+            snapshot.skills.begin(), snapshot.skills.end(),
+            [&](const SkillEntry& skill) {
+                return PathKey(skill.path) == PathKey(canonical);
+            });
+        return found == snapshot.skills.end() ? std::string{} : found->path;
+    };
+
+    auto remapKeys = [&](auto& map) {
+        std::vector<std::pair<std::string, std::string>> moves;
+        for (const auto& [key, value] : map) {
+            const std::string target = remappedPath(key);
+            if (!target.empty()) {
+                moves.emplace_back(key, target);
+            }
+        }
+        for (const auto& [from, to] : moves) {
+            auto node = map.extract(from);
+            node.key() = to;
+            map.insert(std::move(node));
+            changed = true;
+        }
+    };
+    remapKeys(config.categories);
+    remapKeys(config.translations);
+    remapKeys(config.translationsEn);
+    remapKeys(config.notes);
+    for (std::string& path : config.skillOrder) {
+        const std::string target = remappedPath(path);
+        if (!target.empty() && !SamePath(target, path)) {
+            path = target;
+            changed = true;
+        }
     }
 
     auto shouldKeep = [&](const std::string& path) {
@@ -373,28 +415,51 @@ void ReconcileCatalogConfig(AppConfig& config, const CatalogSnapshot& snapshot) 
                 return true;
             }
         }
-        return false;
+        /* 文件还在就保留分类等记录：路径对不上时也先不要删用户数据 */
+        std::error_code error;
+        return std::filesystem::is_regular_file(Utf8ToWide(path), error) && !error;
     };
 
     for (auto iterator = config.categories.begin(); iterator != config.categories.end();) {
-        iterator = shouldKeep(iterator->first) ? std::next(iterator)
-                                               : config.categories.erase(iterator);
+        if (shouldKeep(iterator->first)) {
+            iterator = std::next(iterator);
+        } else {
+            iterator = config.categories.erase(iterator);
+            changed = true;
+        }
     }
     for (auto iterator = config.translations.begin(); iterator != config.translations.end();) {
-        iterator = shouldKeep(iterator->first) ? std::next(iterator)
-                                               : config.translations.erase(iterator);
+        if (shouldKeep(iterator->first)) {
+            iterator = std::next(iterator);
+        } else {
+            iterator = config.translations.erase(iterator);
+            changed = true;
+        }
     }
     for (auto iterator = config.translationsEn.begin(); iterator != config.translationsEn.end();) {
-        iterator = shouldKeep(iterator->first) ? std::next(iterator)
-                                               : config.translationsEn.erase(iterator);
+        if (shouldKeep(iterator->first)) {
+            iterator = std::next(iterator);
+        } else {
+            iterator = config.translationsEn.erase(iterator);
+            changed = true;
+        }
     }
     for (auto iterator = config.notes.begin(); iterator != config.notes.end();) {
-        iterator = shouldKeep(iterator->first) ? std::next(iterator)
-                                               : config.notes.erase(iterator);
+        if (shouldKeep(iterator->first)) {
+            iterator = std::next(iterator);
+        } else {
+            iterator = config.notes.erase(iterator);
+            changed = true;
+        }
     }
+    const size_t orderBefore = config.skillOrder.size();
     std::erase_if(
         config.skillOrder,
         [&](const std::string& path) { return !shouldKeep(path); });
+    if (config.skillOrder.size() != orderBefore) {
+        changed = true;
+    }
+    return changed;
 }
 
 }  // namespace skillbox

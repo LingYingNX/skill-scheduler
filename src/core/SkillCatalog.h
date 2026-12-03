@@ -52,7 +52,7 @@ bool RenameCategory(AppConfig& config, const std::string& id, const std::string&
 bool AddCategory(AppConfig& config, const std::string& name, std::string* newId = nullptr);
 bool DeleteCategory(AppConfig& config, const std::string& id);
 bool ReorderCategories(AppConfig& config, const std::vector<std::string>& orderedIds);
-void ReconcileCatalogConfig(AppConfig& config, const CatalogSnapshot& snapshot);
+bool ReconcileCatalogConfig(AppConfig& config, const CatalogSnapshot& snapshot);
 
 }  // namespace skillbox
 
