@@ -398,12 +398,158 @@ bool ReconcileCatalogConfig(AppConfig& config, const CatalogSnapshot& snapshot) 
     remapKeys(config.translations);
     remapKeys(config.translationsEn);
     remapKeys(config.notes);
+
+    auto directoryName = [](std::string_view path) -> std::string {
+        const std::filesystem::path file = Utf8ToWide(path);
+        return WideToUtf8(file.parent_path().filename().wstring());
+    };
+
+    /* 换到另一技能根时扫描路径会变；按 name 或目录名迁移记录，旧文件删了也能接上 */
+    auto matchMovedSkill = [&](std::string_view name,
+                               std::string_view description,
+                               std::string_view referencePath) -> std::string {
+        if (name.empty()) {
+            return {};
+        }
+        std::vector<const SkillEntry*> matches;
+        for (const SkillEntry& skill : snapshot.skills) {
+            if (skill.name == name || directoryName(skill.path) == name) {
+                matches.push_back(&skill);
+            }
+        }
+        const std::string referenceDir =
+            referencePath.empty() ? std::string{} : directoryName(referencePath);
+        if (matches.size() > 1 && !referenceDir.empty()) {
+            std::vector<const SkillEntry*> exactDirectory;
+            for (const SkillEntry* skill : matches) {
+                if (directoryName(skill->path) == referenceDir) {
+                    exactDirectory.push_back(skill);
+                }
+            }
+            if (!exactDirectory.empty()) {
+                matches = std::move(exactDirectory);
+            }
+        }
+        if (matches.empty() && !description.empty()) {
+            for (const SkillEntry& skill : snapshot.skills) {
+                if (skill.description == description) {
+                    matches.push_back(&skill);
+                }
+            }
+        }
+        if (matches.size() > 1 && !description.empty()) {
+            std::vector<const SkillEntry*> exactDescription;
+            for (const SkillEntry* skill : matches) {
+                if (skill->description == description) {
+                    exactDescription.push_back(skill);
+                }
+            }
+            if (!exactDescription.empty()) {
+                matches = std::move(exactDescription);
+            }
+        }
+        if (matches.size() > 1 && !referencePath.empty()) {
+            const std::string reference = PathKey(referencePath);
+            std::size_t best = 0;
+            std::vector<const SkillEntry*> nearest;
+            for (const SkillEntry* skill : matches) {
+                const std::string candidate = PathKey(skill->path);
+                const std::size_t limit =
+                    std::min(reference.size(), candidate.size());
+                std::size_t shared = 0;
+                while (shared < limit && reference[shared] == candidate[shared]) {
+                    ++shared;
+                }
+                if (shared > best) {
+                    best = shared;
+                    nearest = {skill};
+                } else if (shared == best) {
+                    nearest.push_back(skill);
+                }
+            }
+            if (nearest.size() == 1) {
+                return nearest.front()->path;
+            }
+        }
+        return matches.size() == 1 ? matches.front()->path : std::string{};
+    };
+
+    auto remapMovedKeys = [&](auto& map) {
+        struct OrphanKey {
+            std::string path;
+            std::string name;
+            std::string description;
+        };
+        std::vector<OrphanKey> orphanKeys;
+        for (const auto& [key, value] : map) {
+            if (discovered.contains(PathKey(key))) {
+                continue;
+            }
+            const ParsedSkill parsed = ParseSkillFile(Utf8ToWide(key));
+            const std::string name =
+                parsed.ok && !parsed.name.empty() ? parsed.name
+                                                  : directoryName(key);
+            if (!name.empty()) {
+                orphanKeys.push_back(
+                    {key, name, parsed.ok ? parsed.description : std::string{}});
+            }
+        }
+        std::sort(
+            orphanKeys.begin(),
+            orphanKeys.end(),
+            [](const OrphanKey& left, const OrphanKey& right) {
+                return PathKey(left.path) < PathKey(right.path);
+            });
+        std::vector<std::pair<std::string, std::string>> moves;
+        std::set<std::string> claimedTargets;
+        for (const OrphanKey& orphan : orphanKeys) {
+            const std::string target = matchMovedSkill(
+                orphan.name, orphan.description, orphan.path);
+            if (target.empty() || map.contains(target) ||
+                !claimedTargets.insert(PathKey(target)).second) {
+                continue;
+            }
+            moves.emplace_back(orphan.path, target);
+        }
+        for (const auto& [from, to] : moves) {
+            auto node = map.extract(from);
+            node.key() = to;
+            map.insert(std::move(node));
+            changed = true;
+        }
+    };
+    remapMovedKeys(config.categories);
+    remapMovedKeys(config.translations);
+    remapMovedKeys(config.translationsEn);
+    remapMovedKeys(config.notes);
+
     for (std::string& path : config.skillOrder) {
+        if (!discovered.contains(PathKey(path))) {
+            const ParsedSkill parsed = ParseSkillFile(Utf8ToWide(path));
+            const std::string name =
+                parsed.ok && !parsed.name.empty() ? parsed.name
+                                                  : directoryName(path);
+            const std::string target =
+                matchMovedSkill(name, parsed.description, path);
+            if (!target.empty() && !SamePath(target, path)) {
+                path = target;
+                changed = true;
+                continue;
+            }
+        }
         const std::string target = remappedPath(path);
         if (!target.empty() && !SamePath(target, path)) {
             path = target;
             changed = true;
         }
+    }
+    std::set<std::string> orderedKeys;
+    const std::size_t orderBefore = config.skillOrder.size();
+    std::erase_if(config.skillOrder, [&](const std::string& path) {
+        return !orderedKeys.insert(PathKey(path)).second;
+    });
+    if (config.skillOrder.size() != orderBefore) {
+        changed = true;
     }
 
     auto shouldKeep = [&](const std::string& path) {
@@ -452,11 +598,11 @@ bool ReconcileCatalogConfig(AppConfig& config, const CatalogSnapshot& snapshot) 
             changed = true;
         }
     }
-    const size_t orderBefore = config.skillOrder.size();
+    const size_t keptOrderBefore = config.skillOrder.size();
     std::erase_if(
         config.skillOrder,
         [&](const std::string& path) { return !shouldKeep(path); });
-    if (config.skillOrder.size() != orderBefore) {
+    if (config.skillOrder.size() != keptOrderBefore) {
         changed = true;
     }
     return changed;

@@ -425,7 +425,7 @@ CommandResult Application::HandleCommand(
     const std::string& command,
     const nlohmann::json& payload) {
     if (command == "app.ping") {
-    return CommandResult::Success({{"version", "1.2.6"}});
+    return CommandResult::Success({{"version", "1.2.7"}});
     }
     if (command == "catalog.getState") {
         return CommandResult::Success(BuildState());
@@ -1057,6 +1057,12 @@ void Application::RefreshCatalog(bool notify) {
         if (ReconcileCatalogConfig(next, snapshot_)) {
             if (configService_->Save(next)) {
                 config_ = std::move(next);
+                /* 路径迁移后要用新键重新扫描，分类与顺序才能立即生效 */
+                snapshot_ = ScanSkills(
+                    config_.paths,
+                    config_.categories,
+                    config_.categoryDefinitions,
+                    config_.skillOrder);
                 changed = true;
             } else {
                 loadResult_.warning =

@@ -489,6 +489,146 @@ void TestReconcileKeepsExistingUnmatchedPath() {
           "existing file outside the scanned roots keeps its category");
 }
 
+void TestReconcileRemapsMovedSkillByName() {
+    const std::filesystem::path base = TempDirectory();
+    const std::filesystem::path oldRoot = base / "library" / "skills";
+    const std::filesystem::path newRoot = base / "router" / "skills";
+    WriteText(
+        oldRoot / "demo" / "SKILL.md",
+        "---\nname: demo\ndescription: Demo description\n---\n");
+    WriteText(
+        newRoot / "demo" / "SKILL.md",
+        "---\nname: demo\ndescription: Demo description\n---\n");
+    WriteText(
+        newRoot / "system-demo" / "SKILL.md",
+        "---\nname: demo\ndescription: Built-in demo\n---\n");
+
+    skillbox::AppConfig config = skillbox::DefaultConfig();
+    const std::string oldPath =
+        skillbox::NormalizePath(oldRoot / "demo" / "SKILL.md");
+    config.categories[oldPath] = "engineering";
+    config.notes[oldPath] = {"备注", true};
+    config.translations[oldPath] = {"hash", "译文", "2026-01-01T00:00:00Z"};
+    config.translationsEn[oldPath] = {"hash", "English", "2026-01-01T00:00:00Z"};
+    config.skillOrder.push_back(oldPath);
+
+    const skillbox::CatalogSnapshot snapshot = skillbox::ScanSkills(
+        {skillbox::NormalizePath(newRoot)}, {}, config.categoryDefinitions);
+    Check(snapshot.skills.size() == 2, "moved skill fixture is scanned");
+    skillbox::ReconcileCatalogConfig(config, snapshot);
+
+    const std::string newPath =
+        skillbox::NormalizePath(newRoot / "demo" / "SKILL.md");
+    Check(config.categories.size() == 1 && config.categories.contains(newPath) &&
+              !config.categories.contains(oldPath),
+          "category follows a skill moved to a new root");
+    Check(config.notes.size() == 1 && config.notes.contains(newPath),
+          "note follows a skill moved to a new root");
+    Check(config.translations.size() == 1 && config.translations.contains(newPath),
+          "translation follows a skill moved to a new root");
+    Check(config.translationsEn.size() == 1 && config.translationsEn.contains(newPath),
+          "English translation follows a skill moved to a new root");
+    Check(config.skillOrder == std::vector<std::string>{newPath},
+          "skill order follows a skill moved to a new root");
+}
+
+void TestReconcileMatchesRenamedSkillByDescription() {
+    const std::filesystem::path base = TempDirectory();
+    const std::filesystem::path oldRoot = base / "library" / "skills";
+    const std::filesystem::path newRoot = base / "router" / "skills";
+    WriteText(
+        oldRoot / "find-skill" / "SKILL.md",
+        "---\nname: find-skill-skillhub\ndescription: Search SkillHub\n---\n");
+    WriteText(
+        newRoot / "find-skill" / "SKILL.md",
+        "---\nname: find-skill\ndescription: Search SkillHub\n---\n");
+
+    skillbox::AppConfig config = skillbox::DefaultConfig();
+    const std::string oldPath =
+        skillbox::NormalizePath(oldRoot / "find-skill" / "SKILL.md");
+    const std::string newPath =
+        skillbox::NormalizePath(newRoot / "find-skill" / "SKILL.md");
+    config.categories[oldPath] = "research";
+
+    const skillbox::CatalogSnapshot snapshot = skillbox::ScanSkills(
+        {skillbox::NormalizePath(newRoot)}, {}, config.categoryDefinitions);
+    skillbox::ReconcileCatalogConfig(config, snapshot);
+    Check(config.categories.size() == 1 && config.categories.contains(newPath) &&
+              config.categories.at(newPath) == "research",
+          "renamed skill keeps its category through a move");
+}
+
+void TestReconcileKeepsMovedSkillWhenOldFileIsGone() {
+    const std::filesystem::path base = TempDirectory();
+    const std::filesystem::path oldRoot = base / "skill-router" / "old-hash-slash";
+    const std::filesystem::path newRoot = base / "skill-router" / "new-hash-slash";
+    WriteText(
+        newRoot / "demo" / "SKILL.md",
+        "---\nname: demo\ndescription: Demo description\n---\n");
+    WriteText(
+        newRoot / "system-demo" / "SKILL.md",
+        "---\nname: demo\ndescription: Built-in demo\n---\n");
+
+    skillbox::AppConfig config = skillbox::DefaultConfig();
+    const std::string oldPath =
+        skillbox::NormalizePath(oldRoot / "demo" / "SKILL.md");
+    const std::string newPath =
+        skillbox::NormalizePath(newRoot / "demo" / "SKILL.md");
+    config.categories[oldPath] = "engineering";
+    config.notes[oldPath] = {"备注"};
+    config.translations[oldPath] = {"hash", "译文", "2026-01-01T00:00:00Z"};
+    config.translationsEn[oldPath] = {"hash", "English", "2026-01-01T00:00:00Z"};
+    config.skillOrder.push_back(oldPath);
+
+    const skillbox::CatalogSnapshot snapshot = skillbox::ScanSkills(
+        {skillbox::NormalizePath(newRoot)}, {}, config.categoryDefinitions);
+    skillbox::ReconcileCatalogConfig(config, snapshot);
+    Check(config.categories.size() == 1 && config.categories.contains(newPath),
+          "category survives when the old router file is gone");
+    Check(config.notes.size() == 1 && config.notes.contains(newPath) &&
+              config.notes.at(newPath).text == "备注",
+          "note survives when the old router file is gone");
+    Check(config.translations.size() == 1 && config.translations.contains(newPath) &&
+              config.translations.at(newPath).text == "译文",
+          "translation survives when the old router file is gone");
+    Check(config.translationsEn.size() == 1 &&
+              config.translationsEn.contains(newPath),
+          "English translation survives when the old router file is gone");
+    Check(config.skillOrder == std::vector<std::string>{newPath},
+          "skill order survives when the old router file is gone");
+}
+
+void TestReconcileMergesDuplicateOldPaths() {
+    const std::filesystem::path base = TempDirectory();
+    const std::filesystem::path newRoot = base / "skill-router" / "new-hash-slash";
+    WriteText(
+        newRoot / "demo" / "SKILL.md",
+        "---\nname: demo\ndescription: Demo description\n---\n");
+
+    skillbox::AppConfig config = skillbox::DefaultConfig();
+    const std::string firstOldPath = skillbox::NormalizePath(
+        base / "skill-router" / "a-hash-slash" / "demo" / "SKILL.md");
+    const std::string secondOldPath = skillbox::NormalizePath(
+        base / "skill-router" / "b-hash-slash" / "demo" / "SKILL.md");
+    const std::string newPath =
+        skillbox::NormalizePath(newRoot / "demo" / "SKILL.md");
+    config.categories[firstOldPath] = "engineering";
+    config.categories[secondOldPath] = "docs";
+    config.notes[firstOldPath] = {"first"};
+    config.notes[secondOldPath] = {"second"};
+    config.skillOrder = {firstOldPath, secondOldPath};
+
+    const skillbox::CatalogSnapshot snapshot = skillbox::ScanSkills(
+        {skillbox::NormalizePath(newRoot)}, {}, config.categoryDefinitions);
+    skillbox::ReconcileCatalogConfig(config, snapshot);
+    Check(config.categories.size() == 1 && config.categories.contains(newPath),
+          "duplicate old paths merge into one category");
+    Check(config.notes.size() == 1 && config.notes.contains(newPath),
+          "duplicate old paths merge into one note");
+    Check(config.skillOrder == std::vector<std::string>{newPath},
+          "duplicate old paths merge into one ordered skill");
+}
+
 void TestCategoryEditing() {
     skillbox::AppConfig config = skillbox::DefaultConfig();
     Check(skillbox::RenameCategory(config, "favorite", "高频"), "category rename succeeds");
@@ -989,6 +1129,10 @@ int main() {
     TestCatalogLinkedSkill();
     TestCatalogRemapAcrossSymlinkedRoot();
     TestReconcileKeepsExistingUnmatchedPath();
+    TestReconcileRemapsMovedSkillByName();
+    TestReconcileMatchesRenamedSkillByDescription();
+    TestReconcileKeepsMovedSkillWhenOldFileIsGone();
+    TestReconcileMergesDuplicateOldPaths();
     TestCategoryEditing();
     TestSha256();
     TestChangeMonitor();
