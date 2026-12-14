@@ -268,7 +268,14 @@ function skillMatches(skill, query) {
   if (!query) {
     return true;
   }
-  return [skill.command, skill.name].some((value) =>
+  return [
+    skill.command,
+    skill.name,
+    skill.description,
+    skill.translation,
+    skill.translationEn,
+    skill.note?.text,
+  ].some((value) =>
     String(value || "")
       .toLocaleLowerCase("zh-CN")
       .includes(query),
