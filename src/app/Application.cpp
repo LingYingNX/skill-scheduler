@@ -52,12 +52,16 @@ void SetCodexSlashDisabled(bool disabled) {
     const std::filesystem::path dir =
         std::filesystem::path(value) / L"CodexSlashSkills";
     const std::filesystem::path flag = dir / L"disabled";
+    const std::filesystem::path refresh = dir / L"refresh";
     std::error_code error;
     if (disabled) {
         std::filesystem::create_directories(dir, error);
         std::ofstream(flag, std::ios::binary).close();
+        std::filesystem::remove(refresh, error);
     } else {
         std::filesystem::remove(flag, error);
+        std::filesystem::create_directories(dir, error);
+        std::ofstream(refresh, std::ios::binary | std::ios::trunc).close();
     }
 }
 

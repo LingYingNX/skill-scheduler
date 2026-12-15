@@ -122,9 +122,27 @@ function Invoke-Evaluate($cdp, [string]$expression) {
   $raw = $cdp.Send("Runtime.evaluate", $params)
   $obj = $raw | ConvertFrom-Json
   if ($obj.PSObject.Properties.Name -contains "error") { throw ("CDP error: " + $raw) }
-  if ($obj.result.exceptionDetails) { throw ("JS error: " + ($obj.result.exceptionDetails.text)) }
+  if ($obj.result.exceptionDetails) {
+    $detail = $obj.result.exceptionDetails.text
+    if ($obj.result.exceptionDetails.exception -and $obj.result.exceptionDetails.exception.description) {
+      $detail = $obj.result.exceptionDetails.exception.description
+    }
+    throw ("JS error: " + $detail)
+  }
   return $obj.result.result
 }
+
+# Replace an older host so upgrades and restarts load this script
+try {
+  $selfPath = $PSCommandPath
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object {
+      $_.ProcessId -ne $PID -and $_.CommandLine -and
+      $_.CommandLine.Contains($selfPath)
+    } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+} catch { }
+Start-Sleep -Milliseconds 300
 
 $mutex = New-Object System.Threading.Mutex($false, "CodexSlashSkillsHost")
 if (-not $mutex.WaitOne(0)) { exit }
@@ -132,14 +150,18 @@ if (-not $mutex.WaitOne(0)) { exit }
 $flagDir = Join-Path $env:LOCALAPPDATA "CodexSlashSkills"
 if (-not $env:LOCALAPPDATA) { $flagDir = Join-Path $env:USERPROFILE "AppData\Local\CodexSlashSkills" }
 $flagPath = Join-Path $flagDir "disabled"
+$refreshPath = Join-Path $flagDir "refresh"
 
 while ($true) {
   $target = Find-PageTarget
   if (-not $target) { Start-Sleep -Seconds 2; continue }
   $cdp = $null
   $scriptId = $null
+  $reinstallPending = $false
   try {
     $payload = Get-Payload
+    $expectedVersion = $null
+    if ($payload -match 'var VERSION = "([^"]+)"') { $expectedVersion = $Matches[1] }
     $cdp = New-Object CdpSession
     $cdp.Connect($target.webSocketDebuggerUrl)
     if (-not (Test-Path -LiteralPath $flagPath)) {
@@ -148,18 +170,28 @@ while ($true) {
     }
     while ($true) {
       $probe = Invoke-Evaluate $cdp "JSON.stringify({v:(window.__codexSlashSkills||{}).version||null})"
-      $active = -not ($probe.value -match '"v":null')
+      $probeState = $probe.value | ConvertFrom-Json
+      $active = $null -ne $probeState.v
+      if ($active -and $expectedVersion -and $probeState.v -ne $expectedVersion) { $active = $false }
       if (Test-Path -LiteralPath $flagPath) {
         if ($active) {
           [void](Invoke-Evaluate $cdp "(()=>{try{if(window.__codexSlashSkills&&window.__codexSlashSkills.uninstall)window.__codexSlashSkills.uninstall()}catch(e){};delete window.__codexSlashSkills;return true})()")
           Write-Log "disabled by flag"
         }
+        $reinstallPending = $false
+        if (Test-Path -LiteralPath $refreshPath) { Remove-Item -LiteralPath $refreshPath -Force -ErrorAction SilentlyContinue }
         if ($scriptId) {
           try { [void]$cdp.Send("Page.removeScriptToEvaluateOnNewDocument", @{ identifier = $scriptId }) } catch { }
           $scriptId = $null
         }
       } else {
-        if (-not $active) {
+        $refresh = Test-Path -LiteralPath $refreshPath
+        $needInstall = (-not $active) -or $refresh -or $reinstallPending
+        if ($needInstall) {
+          $wasActive = $active
+          if ($active) {
+            [void](Invoke-Evaluate $cdp "(()=>{try{if(window.__codexSlashSkills&&window.__codexSlashSkills.uninstall)window.__codexSlashSkills.uninstall()}catch(e){};delete window.__codexSlashSkills;return true})()")
+          }
           if ($scriptId) {
             try { [void]$cdp.Send("Page.removeScriptToEvaluateOnNewDocument", @{ identifier = $scriptId }) } catch { }
             $scriptId = $null
@@ -167,7 +199,14 @@ while ($true) {
           $reg = $cdp.Send("Page.addScriptToEvaluateOnNewDocument", @{ source = $payload })
           $scriptId = ($reg | ConvertFrom-Json).result.identifier
           [void](Invoke-Evaluate $cdp $payload)
-          Write-Log ("injected: " + $target.id)
+          if ($wasActive) {
+            Write-Log ("refreshed: " + $target.id)
+          } else {
+            Write-Log ("injected: " + $target.id)
+          }
+          # First injection can race with Codex rendering; reinstall once after it settles
+          $reinstallPending = -not $wasActive
+          if (Test-Path -LiteralPath $refreshPath) { Remove-Item -LiteralPath $refreshPath -Force -ErrorAction SilentlyContinue }
         }
       }
       Start-Sleep -Seconds 2

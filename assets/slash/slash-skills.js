@@ -1,7 +1,7 @@
 /* Codex 斜杠技能 — 把本地 Skills 并入 / 菜单，$ 触发保持原样 */
 (function () {
   "use strict";
-  var VERSION = "1.0.0";
+  var VERSION = "1.0.1";
   var KEY = "__codexSlashSkills";
 
   var old = window[KEY];
@@ -158,7 +158,11 @@
   Array.prototype.filter = wrappedFilter;
   window[KEY] = {
     version: VERSION,
-    refresh: function () { cache.itemsAt = 0; },
+    refresh: function () {
+      cache.qc = null; cache.qcAt = 0;
+      cache.items = null; cache.itemsAt = 0;
+      cache.warmAt = 0;
+    },
     uninstall: function () {
       if (Array.prototype.filter === wrappedFilter) Array.prototype.filter = origFilter;
       try { delete window[KEY]; } catch (e) { }
