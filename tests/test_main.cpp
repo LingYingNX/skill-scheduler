@@ -75,6 +75,7 @@ void TestConfigRoundTrip() {
     config.providers["deepseek"] = presets.at("deepseek");
     config.enabledProviderIds.push_back("deepseek");
     config.ui.collapsedCategories.push_back("backend");
+    config.ui.visibleDescriptionPaths.push_back("C:\\skills\\demo\\SKILL.md");
     config.ui.theme = "dark";
     config.ui.slashCommands = true;
 
@@ -120,6 +121,12 @@ void TestConfigRoundTrip() {
               "category definitions survive round trip");
         Check(parsed->ui.theme == "dark", "theme survives config round trip");
         Check(parsed->ui.slashCommands, "slash command setting survives config round trip");
+        Check(
+            parsed->ui.visibleDescriptionPaths.size() == 1 &&
+                skillbox::SamePath(
+                    parsed->ui.visibleDescriptionPaths.front(),
+                    "C:\\skills\\demo\\SKILL.md"),
+            "visible description paths survive config round trip");
     }
 
     nlohmann::json legacy = skillbox::ToJson(config);

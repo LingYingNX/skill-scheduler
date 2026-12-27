@@ -271,6 +271,7 @@ nlohmann::json ToJson(const AppConfig& config) {
              {"pinned", config.ui.pinned},
              {"allCollapsed", config.ui.allCollapsed},
              {"collapsedCategories", config.ui.collapsedCategories},
+             {"visibleDescriptionPaths", config.ui.visibleDescriptionPaths},
              {"theme", config.ui.theme},
              {"slashCommands", config.ui.slashCommands},
          }},
@@ -462,6 +463,16 @@ std::optional<AppConfig> FromJson(
                     config.ui.collapsedCategories.push_back(value.get<std::string>());
                 }
             }
+        }
+        if (const auto visible = ui->find("visibleDescriptionPaths");
+            visible != ui->end() && visible->is_array()) {
+            std::vector<std::string> paths;
+            for (const auto& value : *visible) {
+                if (value.is_string()) {
+                    paths.push_back(value.get<std::string>());
+                }
+            }
+            config.ui.visibleDescriptionPaths = DeduplicatePaths(paths);
         }
     }
 

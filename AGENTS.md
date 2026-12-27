@@ -1,6 +1,6 @@
 <!-- FOR AI AGENTS - Human readability is a side effect, not a goal -->
 <!-- Managed by agent: keep sections and order; edit content, not structure -->
-<!-- Last updated: 2026-11-22 | Last verified: 2026-11-22 -->
+<!-- Last updated: 2026-12-15 | Last verified: 2026-12-15 -->
 
 # AGENTS.md
 
@@ -77,6 +77,18 @@
 4. 首次启动在同级目录生成 `config.json`。
 5. 修改 `web/` 后，运行目录中的 `app.js` / `styles.css` 与源码一致。
 6. 构建产物已替换桌面 `C:\Users\LYNX\Desktop\SkillBox.exe`。
+
+## 规则与强制
+
+| 规则 | 强制方式 |
+| --- | --- |
+| 版本号四处一致 | `CMakeLists.txt` 配置期校验，漂移时报出具体文件 |
+| `web/` 改动必须重新构建 | `assets/web.rc` 的 `PRE_BUILD` 触达 + 运行目录比对 |
+| 技能元数据跨软链接/根目录迁移不丢 | `ReconcileCatalogConfig` + `TestCatalogRemapAcrossSymlinkedRoot`、`TestReconcileRemapsMovedSkillByName` |
+| 译文完整且非截断 | `IsUsableTranslation` 长度校验 + `truncated title-only translation is rejected` 测试 |
+| Codex 斜杠宿主随版本刷新 | `assets/slash/slash-host.ps1` 版本探测 + `reinstallPending` |
+| API Key 只保存 DPAPI 密文 | `ProtectSecret` / `UnprotectSecret`，禁止明文落盘 |
+| 单文件发布 | yaml-cpp 静态链接 + 无运行时 DLL |
 
 ## 不要做
 

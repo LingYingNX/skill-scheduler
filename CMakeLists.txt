@@ -1,9 +1,31 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(SkillBox VERSION 1.2.8 LANGUAGES CXX RC)
+project(SkillBox VERSION 1.2.9 LANGUAGES CXX RC)
 
 include(FetchContent)
 include(CTest)
+
+# 版本号四处一致：任何一处漂移都在配置阶段直接报出具体文件
+set(SKILLBOX_VERSION "${PROJECT_VERSION}")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/assets/app.rc" SKILLBOX_APP_RC)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/app/Application.cpp" SKILLBOX_APP_CPP)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html" SKILLBOX_INDEX_HTML)
+string(FIND "${SKILLBOX_APP_RC}" "VALUE \"FileVersion\", \"${SKILLBOX_VERSION}\"" SKILLBOX_RC_FILE)
+string(FIND "${SKILLBOX_APP_RC}" "VALUE \"ProductVersion\", \"${SKILLBOX_VERSION}\"" SKILLBOX_RC_PRODUCT)
+string(FIND "${SKILLBOX_APP_CPP}" "{\"version\", \"${SKILLBOX_VERSION}\"}" SKILLBOX_PING)
+string(FIND "${SKILLBOX_INDEX_HTML}" "brand-subtitle\">${SKILLBOX_VERSION}<" SKILLBOX_WEB)
+if(SKILLBOX_RC_FILE EQUAL -1)
+    message(FATAL_ERROR "assets/app.rc FileVersion 不是 ${SKILLBOX_VERSION}")
+endif()
+if(SKILLBOX_RC_PRODUCT EQUAL -1)
+    message(FATAL_ERROR "assets/app.rc ProductVersion 不是 ${SKILLBOX_VERSION}")
+endif()
+if(SKILLBOX_PING EQUAL -1)
+    message(FATAL_ERROR "src/app/Application.cpp app.ping 版本不是 ${SKILLBOX_VERSION}")
+endif()
+if(SKILLBOX_WEB EQUAL -1)
+    message(FATAL_ERROR "web/index.html 左上角版本不是 ${SKILLBOX_VERSION}")
+endif()
 
 FetchContent_Declare(
     yaml_cpp

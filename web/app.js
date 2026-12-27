@@ -106,6 +106,7 @@ const state = {
     pinned: false,
     allCollapsed: false,
     collapsedCategories: [],
+    visibleDescriptionPaths: [],
     theme: "light",
     slashCommands: true,
   },
@@ -375,15 +376,30 @@ function createSkillRow(skill) {
     descToggle.setAttribute("aria-pressed", String(visible));
     descToggle.setAttribute("aria-label", descToggle.title);
   };
-  descToggle.addEventListener("click", (event) => {
+  descToggle.addEventListener("click", async (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (descVisiblePaths.has(skill.path)) {
-      descVisiblePaths.delete(skill.path);
-    } else {
+    const visible = !descVisiblePaths.has(skill.path);
+    const previous = [...descVisiblePaths];
+    if (visible) {
       descVisiblePaths.add(skill.path);
+    } else {
+      descVisiblePaths.delete(skill.path);
     }
-    applyDescVisual(descVisiblePaths.has(skill.path));
+    state.ui.visibleDescriptionPaths = [...descVisiblePaths];
+    applyDescVisual(visible);
+    try {
+      await callNative("ui.setDescriptionVisible", {
+        path: skill.path,
+        visible,
+      });
+    } catch (error) {
+      descVisiblePaths.clear();
+      previous.forEach((path) => descVisiblePaths.add(path));
+      state.ui.visibleDescriptionPaths = previous;
+      applyDescVisual(descVisiblePaths.has(skill.path));
+      showToast(error.message, "error");
+    }
   });
   applyDescVisual(descVisiblePaths.has(skill.path));
 
@@ -1233,6 +1249,14 @@ function applyState(next) {
     selected.currentProviderId = "";
   }
   state.ui = { ...state.ui, ...(next.ui || {}) };
+  descVisiblePaths.clear();
+  if (Array.isArray(state.ui.visibleDescriptionPaths)) {
+    for (const path of state.ui.visibleDescriptionPaths) {
+      if (typeof path === "string") {
+        descVisiblePaths.add(path);
+      }
+    }
+  }
   applyTheme(state.ui.theme);
   state.warning = next.warning || "";
   state.monitorDegraded = Boolean(next.monitorDegraded);

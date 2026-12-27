@@ -429,7 +429,7 @@ CommandResult Application::HandleCommand(
     const std::string& command,
     const nlohmann::json& payload) {
     if (command == "app.ping") {
-    return CommandResult::Success({{"version", "1.2.8"}});
+    return CommandResult::Success({{"version", "1.2.9"}});
     }
     if (command == "catalog.getState") {
         return CommandResult::Success(BuildState());
@@ -626,6 +626,43 @@ CommandResult Application::HandleCommand(
             }
         }
         return CommandResult::Success({{"theme", theme}});
+    }
+    if (command == "ui.setDescriptionVisible") {
+        if (!payload.contains("path") || !payload["path"].is_string() ||
+            !payload.contains("visible") || !payload["visible"].is_boolean()) {
+            return CommandResult::Error(
+                "invalid_description_visibility", "描述显示设置无效");
+        }
+        const std::string requestedPath = payload["path"].get<std::string>();
+        const bool visible = payload["visible"].get<bool>();
+        {
+            std::scoped_lock lock(stateMutex_);
+            const auto skill = std::find_if(
+                snapshot_.skills.begin(), snapshot_.skills.end(),
+                [&](const SkillEntry& item) {
+                    return SamePath(item.path, requestedPath);
+                });
+            if (skill == snapshot_.skills.end()) {
+                return CommandResult::Error("skill_not_found", "Skill 不存在");
+            }
+            AppConfig next = config_;
+            auto& paths = next.ui.visibleDescriptionPaths;
+            paths.erase(
+                std::remove_if(
+                    paths.begin(), paths.end(),
+                    [&](const std::string& path) {
+                        return SamePath(path, skill->path);
+                    }),
+                paths.end());
+            if (visible) {
+                paths.push_back(skill->path);
+            }
+            if (!CommitConfig(std::move(next))) {
+                return CommandResult::Error("config_save_failed", "配置保存失败");
+            }
+        }
+        return CommandResult::Success(
+            {{"path", requestedPath}, {"visible", visible}});
     }
     if (command == "ui.setSlashCommands") {
         if (!payload.contains("enabled") || !payload["enabled"].is_boolean()) {
@@ -1019,6 +1056,7 @@ nlohmann::json Application::BuildState() {
              {"pinned", config_.ui.pinned},
              {"allCollapsed", config_.ui.allCollapsed},
              {"collapsedCategories", config_.ui.collapsedCategories},
+             {"visibleDescriptionPaths", config_.ui.visibleDescriptionPaths},
              {"theme", config_.ui.theme},
              {"slashCommands", config_.ui.slashCommands},
          }},

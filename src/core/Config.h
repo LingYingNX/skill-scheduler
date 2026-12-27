@@ -53,6 +53,7 @@ struct UiConfig {
     bool pinned = false;
     bool allCollapsed = false;
     std::vector<std::string> collapsedCategories;
+    std::vector<std::string> visibleDescriptionPaths;
     std::string theme = "light";
     bool slashCommands = true;
 };
